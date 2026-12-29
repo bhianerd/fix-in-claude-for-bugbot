@@ -24,22 +24,29 @@ export function isBugbotAuthor(authorElement: Element | null): boolean {
     authorElement.getAttribute('href')?.split('/').pop() ??
     authorElement.textContent ??
     ''
-  ).trim().toLowerCase();
-  return BUGBOT_AUTHOR_LOGINS.some((a) => login.includes(a.toLowerCase()));
+  ).trim().replace(/^@/, '').toLowerCase();
+  return BUGBOT_AUTHOR_LOGINS.some((a) => login === a.toLowerCase());
 }
 
 export function hasBugbotTextPattern(text: string): boolean {
   return BUGBOT_TEXT_PATTERNS.some((p) => p.test(text));
 }
 
+const COMMENT_BODY_SELECTOR = '.comment-body, .review-comment-body, .markdown-body';
+
 export function isBugbotComment(commentEl: Element): boolean {
-  // Check all author links in the comment (may be nested)
-  const authorLinks = commentEl.querySelectorAll(
-    '.author, a.timeline-comment-header-text, a[data-hovercard-type="user"]'
-  );
+  // Check all author links in the comment (may be nested), ignoring @-mentions
+  // inside the comment body so a mentioned account is never treated as the author.
+  const authorLinks = Array.from(
+    commentEl.querySelectorAll(
+      '.author, a.timeline-comment-header-text, a[data-hovercard-type="user"]'
+    )
+  ).filter((link) => !link.closest(COMMENT_BODY_SELECTOR));
   for (const link of authorLinks) {
     if (isBugbotAuthor(link)) return true;
   }
+  // An author was found and none of them is Bugbot: a human (or other bot) wrote this.
+  const hasOtherAuthor = authorLinks.length > 0;
 
   // Check for bot label near an author we recognize
   const labels = commentEl.querySelectorAll(
@@ -69,20 +76,21 @@ export function isBugbotComment(commentEl: Element): boolean {
     if (hasBugbotTextPattern(header.textContent ?? '')) return true;
   }
 
-  // Check the first part of the comment body for bugbot markers
-  const body = commentEl.querySelector(
-    '.comment-body, .review-comment-body, .markdown-body'
-  );
-  if (body) {
+  // Check the first part of the comment body for bugbot markers, but only when the
+  // author couldn't be identified: a body mention must not override a known author.
+  const body = commentEl.querySelector(COMMENT_BODY_SELECTOR);
+  if (body && !hasOtherAuthor) {
     const firstLine = (body.textContent ?? '').slice(0, 300);
     if (hasBugbotTextPattern(firstLine)) return true;
   }
 
   // Check for Bugbot's "Fix in Cursor" button as a strong signal
-  const fixInCursor = commentEl.querySelector(
+  const fixInCursorCandidates = commentEl.querySelectorAll(
     'a[href*="cursor://"], button:has(> span)'
   );
-  if (fixInCursor?.textContent?.includes('Fix in Cursor')) return true;
+  for (const candidate of fixInCursorCandidates) {
+    if (candidate.textContent?.includes('Fix in Cursor')) return true;
+  }
 
   return false;
 }

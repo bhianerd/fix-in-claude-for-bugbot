@@ -30,7 +30,10 @@ export function getPRContext(): PRContext {
     document.querySelector('h1.gh-header-title') ??
     document.querySelector('[data-testid="issue-title"]') ??
     document.querySelector('h1 bdi');
-  const prTitle = titleEl?.textContent?.trim() ?? document.title.replace(/ · .*$/, '').replace(/^Pull Request #\d+: /, '') ?? 'unknown';
+  const prTitle =
+    (titleEl?.textContent?.trim() ??
+      document.title.replace(/ · .*$/, '').replace(/^Pull Request #\d+: /, '')) ||
+    'unknown';
 
   return { repo, prTitle, prNumber };
 }
@@ -113,8 +116,12 @@ function extractFilePath(el: Element): string | null {
     }
   }
 
+  // Strategies 3 and 4 must not look outside the comment's own timeline item,
+  // or they can pick up a file path from an earlier, unrelated review.
+  const timelineItem = el.closest('.js-timeline-item');
+
   // Strategy 3: Walk up previous siblings from the comment
-  let sibling: Element | null = el.previousElementSibling;
+  let sibling: Element | null = timelineItem === el ? null : el.previousElementSibling;
   let depth = 0;
   while (sibling && depth < 5) {
     // Check the sibling's text
@@ -136,7 +143,7 @@ function extractFilePath(el: Element): string | null {
   // Strategy 4: Walk up parent chain and check each parent's previous siblings
   let parent: Element | null = el.parentElement;
   let parentDepth = 0;
-  while (parent && parentDepth < 8) {
+  while (parent && parentDepth < 8 && parent !== timelineItem) {
     // Check parent for data-path
     if (parent.getAttribute('data-path')) return parent.getAttribute('data-path');
 
@@ -194,7 +201,11 @@ function extractLineRange(el: Element): string | null {
   if (lineNums.length === 0) {
     // Fallback: look for line numbers in text (e.g., "Line 15" or "L15-L18")
     const headerText = thread.querySelector('.file-header, [data-path]')?.textContent ?? '';
-    const lineMatch = headerText.match(/L(\d+)(?:-L?(\d+))?/);
+    // Only explicit labels ("L15", "L15-L18", "Line 15", "Lines 15-18"), never
+    // digits inside a filename such as "HTML5.ts".
+    const lineMatch = headerText.match(
+      /(?<![\w./-])(?:L|[Ll]ines?\s+)(\d+)(?:\s*-\s*L?(\d+))?(?!\w|\.\w)/
+    );
     if (lineMatch) {
       const start = lineMatch[1];
       const end = lineMatch[2];
@@ -257,17 +268,6 @@ function extractCodeSnippet(el: Element): {
           .find((c) => c.startsWith('language-'))
           ?.replace('language-', '') ?? null;
       return { code: codeBlock.textContent?.trim() ?? null, language: lang };
-    }
-
-    // Inline code elements that look like code snippets
-    const inlineCodes = body.querySelectorAll('code');
-    const codeTexts: string[] = [];
-    for (const ic of inlineCodes) {
-      const t = ic.textContent?.trim() ?? '';
-      if (t.length > 10) codeTexts.push(t);
-    }
-    if (codeTexts.length > 0) {
-      return { code: codeTexts.join('\n'), language: guessLanguage(el) };
     }
   }
 
